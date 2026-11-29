@@ -71,6 +71,7 @@ public:
     HRESULT registerServer(const wchar_t* imeName, LangProfileInfo* langs, int count, const wchar_t* dllPath);
     HRESULT registerLangProfiles(LangProfileInfo* langs, int count);
     HRESULT unregisterServer();
+    bool needsRebootOnUnregister() const;
 
     // should be override by IME implementors
     virtual TextService* createTextService() = 0;

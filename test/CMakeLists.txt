@@ -11,3 +11,7 @@ add_test(NAME ComObject_test COMMAND ComObject_test)
 add_executable(DisplayAttributeInfoEnum_test DisplayAttributeInfoEnum_test.cpp)
 target_link_libraries(DisplayAttributeInfoEnum_test libIME2_static gtest_main gmock_main)
 add_test(NAME DisplayAttributeInfoEnum_test COMMAND DisplayAttributeInfoEnum_test)
+
+add_executable(LangProfileRegistry_test LangProfileRegistry_test.cpp)
+target_link_libraries(LangProfileRegistry_test libIME2_static gtest_main gmock_main)
+add_test(NAME LangProfileRegistry_test COMMAND LangProfileRegistry_test)

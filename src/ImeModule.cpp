@@ -90,14 +90,8 @@ HRESULT ImeModule::registerLangProfiles(LangProfileInfo* langs, int langsCount) 
         for(int i = 0; i < langsCount; ++i) {
             LangProfileInfo& lang = langs[i];
             if(inputProcessProfiles->Register(textServiceClsid_) == S_OK) {
-                LCID lcid = LocaleNameToLCID(lang.locale.c_str(), 0);
-                if (lcid == 0 && !lang.fallbackLocale.empty()) { // the conversion fails
-                    // The new RFC4646 locale names are not well-supported in Windows 7/Vista, so
-                    // here we provide a fallback locale which uses the deprecated RFC 1766 format instead.
-                    lcid = LocaleNameToLCID(lang.fallbackLocale.c_str(), 0);
-                }
-                if (lcid != 0) {
-                    LANGID langId = LANGIDFROMLCID(lcid);
+                LANGID langId = resolveLangId(lang);
+                if (langId != 0) {
                     if (inputProcessProfiles->AddLanguageProfile(textServiceClsid_, langId, lang.profileGuid,
                         lang.name.c_str(), lang.name.length(), lang.iconFile.empty() ? NULL : lang.iconFile.c_str(),
                         lang.iconFile.length(), lang.iconIndex) != S_OK) {
@@ -116,18 +110,10 @@ HRESULT ImeModule::registerLangProfiles(LangProfileInfo* langs, int langsCount) 
         }
     }
 
-    // NOTE: For Windows newer than Windows 8, we have to manually write some settings
-    //       to the registry so the input methods can appear in the Windows control panel.
-    //
-    //       Registry path: "HKEY_CURRENT_USER\Control Panel\International\User Profile\<locale_name>"
-    //       Sub key: "<lang ID>:{text service GUID}{input module GUID}"
-    //
-    //       Unfortunately, this is not documented officially by Microsoft.
-    //       We found the values with some registry monitor tools:
-    //       These settings are user-specific so they should be written to HKEY_CURRENT_USER of all users.
 #ifndef _WIN64  // only do this for the 32-bit version dll
-    // The keys under HKCU\Control Panel\ is shared between the x86 and x64 versions and 
-    // are not affected by WOW64 redirection. So doing this inside the 32-bit version is enough.
+    // The keys under HKCU\Control Panel\ are shared between the x86 and x64 versions and
+    // are not affected by WOW64 redirection, so applying per-user and Default User profile
+    // registrations from the 32-bit build once is sufficient.
     registerLangProfilesInRegistry(textServiceClsid_, langs, langsCount);
 #endif  // #ifndef _WIN64
     return S_OK;
@@ -187,12 +173,8 @@ HRESULT ImeModule::registerServer(const wchar_t* imeName, LangProfileInfo* langs
     else
         result = E_FAIL;
 
-    // register language profiles
-    if(result == S_OK) {
-        result = registerLangProfiles(langs, count);
-    }
-
-    // register category
+    // Register categories BEFORE adding/enabling language profiles so TSF and InputSwitch.dll
+    // never observe a half-registered TIP missing GUID_TFCAT_TIP_KEYBOARD.
     if(result == S_OK) {
         ITfCategoryMgr *categoryMgr = NULL;
         if(CoCreateInstance(CLSID_TF_CategoryMgr, NULL, CLSCTX_INPROC_SERVER, IID_ITfCategoryMgr, (void**)&categoryMgr) == S_OK) {
@@ -233,10 +215,21 @@ HRESULT ImeModule::registerServer(const wchar_t* imeName, LangProfileInfo* langs
             categoryMgr->Release();
         }
     }
+
+    // register language profiles
+    if(result == S_OK) {
+        result = registerLangProfiles(langs, count);
+    }
     return result;
 }
 
 HRESULT ImeModule::unregisterServer() {
+#ifndef _WIN64  // only do this once from the 32-bit version dll
+    // Disable profiles via input.dll BEFORE removing the TIP from HKLM so InputSwitch.dll
+    // cleanly transitions the active session away from this IME rather than holding a stale index.
+    unregisterLangProfilesBeforeTipRemoval(textServiceClsid_);
+#endif  // #ifndef _WIN64
+
     // unregister the language profile
     ITfInputProcessorProfiles *inputProcessProfiles = NULL;
     if(CoCreateInstance(CLSID_TF_InputProcessorProfiles, NULL, CLSCTX_INPROC_SERVER, IID_ITfInputProcessorProfiles, (void**)&inputProcessProfiles) == S_OK) {
@@ -251,6 +244,7 @@ HRESULT ImeModule::unregisterServer() {
         categoryMgr->UnregisterCategory(textServiceClsid_, GUID_TFCAT_DISPLAYATTRIBUTEPROVIDER, textServiceClsid_);
         // UI less mode
         categoryMgr->UnregisterCategory(textServiceClsid_, GUID_TFCAT_TIPCAP_INPUTMODECOMPARTMENT, textServiceClsid_);
+        categoryMgr->UnregisterCategory(textServiceClsid_, GUID_TFCAT_TIPCAP_UIELEMENTENABLED, textServiceClsid_);
 
         if(::IsWindows8OrGreater()) {
             // Windows 8 support
@@ -271,11 +265,15 @@ HRESULT ImeModule::unregisterServer() {
     }
 
 #ifndef _WIN64  // only do this for the 32-bit version dll
-    // The keys under HKCU\Control Panel\ is shared between the x86 and x64 versions and 
-    // are not affected by WOW64 redirection. So doing this inside the 32-bit version is enough.
+    // Clean up any remaining User Profile / per-user CTF\TIP entries and renumber
+    // surviving layouts contiguously (1..N) across all user hives and Default User.
     unregisterLangProfilesFromRegistry(textServiceClsid_);
 #endif  // #ifndef _WIN64
     return S_OK;
+}
+
+bool ImeModule::needsRebootOnUnregister() const {
+    return !isOnlyCurrentUserLoggedOn();
 }
 
 
