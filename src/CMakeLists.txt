@@ -8,6 +8,8 @@ add_library(libIME2_static STATIC
     # Core TSF part
     ImeModule.cpp
     ImeModule.h
+    LangProfileRegistry.cpp
+    LangProfileRegistry.h
     libIME.cpp
     libIME.h
     TextService.cpp
